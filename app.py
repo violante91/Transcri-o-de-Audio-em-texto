@@ -1,35 +1,60 @@
-import gradio as gr
+import os
+import tempfile
+import streamlit as st
 from faster_whisper import WhisperModel
 
-# Carrega o modelo 'small' (bom equilíbrio entre velocidade e precisão em português)
-# Use device="cpu" e compute_type="int8" para rodar em máquinas gratuitas sem GPU
-model = WhisperModel("small", device="cpu", compute_type="int8")
+st.set_page_config(page_title="Transcritor WhatsApp", page_icon="🎙️")
 
-def transcrever_audio(caminho_audio):
-    if not caminho_audio:
-        return "Nenhum arquivo de áudio enviado."
-    
-    # Transcreve forçando o idioma português ('pt')
-    # vad_filter=True remove silêncios longos comuns em áudios de WhatsApp
-    segments, _ = model.transcribe(
-        caminho_audio, 
-        language="pt", 
-        beam_size=5,
-        vad_filter=True
-    )
-    
-    # Junta todos os trechos transcritos em um único texto
-    texto_completo = " ".join([segment.text.strip() for segment in segments])
-    return texto_completo
+st.title("🎙️ Transcritor de Áudio WhatsApp")
+st.write("Faça upload de um áudio (.ogg, .opus, .mp3, .m4a, .wav) para converter em texto em português.")
 
-# Cria a interface web simples
-interface = gr.Interface(
-    fn=transcrever_audio,
-    inputs=gr.Audio(type="filepath", label="Envie o áudio do WhatsApp (.ogg, .opus, .mp3)"),
-    outputs=gr.Textbox(label="Transcrição em Português", lines=8),
-    title="Transcritor de Áudio WhatsApp",
-    description="Faça upload de um arquivo de áudio para converter em texto."
+# Cacheia o modelo na memória para evitar recarregamento a cada interação
+@st.cache_resource
+def carregar_modelo():
+    # 'small' oferece bom equilíbrio entre velocidade e precisão no servidor gratuito
+    return WhisperModel("small", device="cpu", compute_type="int8")
+
+with st.spinner("Carregando motor de transcrição..."):
+    modelo = carregar_modelo()
+
+arquivo_audio = st.file_uploader(
+    "Selecione o arquivo de áudio", 
+    type=["ogg", "opus", "mp3", "m4a", "wav"]
 )
 
-if __name__ == "__main__":
-    interface.launch()
+if arquivo_audio is not None:
+    # Exibe o player de áudio na tela
+    st.audio(arquivo_audio)
+    
+    if st.button("Transcrever Áudio", type="primary"):
+        with st.spinner("Transcrevendo áudio... aguarde."):
+            # Salva o upload em um arquivo temporário com a extensão original
+            extensao = os.path.splitext(arquivo_audio.name)[1]
+            with tempfile.NamedTemporaryFile(delete=False, suffix=extensao) as tmp_file:
+                tmp_file.write(arquivo_audio.read())
+                caminho_temporario = tmp_file.name
+
+            try:
+                # Executa a transcrição em português removendo silêncios longos
+                segments, _ = modelo.transcribe(
+                    caminho_temporario,
+                    language="pt",
+                    beam_size=5,
+                    vad_filter=True
+                )
+                texto_final = " ".join([seg.text.strip() for seg in segments])
+
+                st.subheader("Resultado:")
+                st.text_area("Texto transcrito", value=texto_final, height=200)
+                
+                # Botão para baixar a transcrição em .txt
+                st.download_button(
+                    label="Baixar transcrição (.txt)",
+                    data=texto_final,
+                    file_name="transcricao.txt",
+                    mime="text/plain"
+                )
+            finally:
+                # Remove o arquivo temporário do servidor
+                if os.path.exists(caminho_temporario):
+                    os.remove(caminho_temporario)

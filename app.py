@@ -1,6 +1,8 @@
 import os
 import subprocess
 import tempfile
+import wave
+import numpy as np
 import streamlit as st
 from faster_whisper import WhisperModel
 
@@ -15,6 +17,12 @@ def carregar_modelo():
 
 with st.spinner("Carregando motor de transcrição..."):
     modelo = carregar_modelo()
+
+def ler_wav_para_float32(caminho_wav):
+    with wave.open(caminho_wav, "rb") as wf:
+        frames = wf.readframes(wf.getnframes())
+    audio_int16 = np.frombuffer(frames, dtype=np.int16)
+    return audio_int16.astype(np.float32) / 32768.0
 
 arquivo_audio = st.file_uploader(
     "Selecione o arquivo de áudio", 
@@ -35,17 +43,17 @@ if arquivo_audio is not None:
             caminho_wav = caminho_original + ".wav"
 
             try:
-                # Converte o áudio para WAV 16kHz mono usando FFmpeg nativo do sistema
                 subprocess.run(
-                    ["ffmpeg", "-y", "-i", caminho_original, "-ar", "16000", "-ac", "1", caminho_wav],
+                    ["ffmpeg", "-y", "-i", caminho_original, "-ar", "16000", "-ac", "1", "-f", "wav", caminho_wav],
                     stdout=subprocess.DEVNULL,
                     stderr=subprocess.DEVNULL,
                     check=True
                 )
 
-                # Transcreve o arquivo WAV convertido
+                # Passa o array float32 direto ao modelo, evitando o PyAV/av.open
+                audio_data = ler_wav_para_float32(caminho_wav)
                 segments, _ = modelo.transcribe(
-                    caminho_wav,
+                    audio_data,
                     language="pt",
                     beam_size=5,
                     vad_filter=True

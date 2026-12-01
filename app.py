@@ -1,7 +1,7 @@
 import os
+import subprocess
 import tempfile
 import streamlit as st
-from pydub import AudioSegment
 from faster_whisper import WhisperModel
 
 st.set_page_config(page_title="Transcritor WhatsApp", page_icon="🎙️")
@@ -28,7 +28,6 @@ if arquivo_audio is not None:
         with st.spinner("Convertendo e transcrevendo áudio... aguarde."):
             extensao = os.path.splitext(arquivo_audio.name)[1].lower()
             
-            # Salva os bytes brutos usando getvalue() para evitar buffer vazio
             with tempfile.NamedTemporaryFile(delete=False, suffix=extensao) as tmp_orig:
                 tmp_orig.write(arquivo_audio.getvalue())
                 caminho_original = tmp_orig.name
@@ -36,12 +35,15 @@ if arquivo_audio is not None:
             caminho_wav = caminho_original + ".wav"
 
             try:
-                # Converte o áudio (ogg/opus/m4a) para WAV 16kHz mono via FFmpeg
-                audio = AudioSegment.from_file(caminho_original)
-                audio = audio.set_frame_rate(16000).set_channels(1)
-                audio.export(caminho_wav, format="wav")
+                # Converte o áudio para WAV 16kHz mono usando FFmpeg nativo do sistema
+                subprocess.run(
+                    ["ffmpeg", "-y", "-i", caminho_original, "-ar", "16000", "-ac", "1", caminho_wav],
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                    check=True
+                )
 
-                # Executa a transcrição no arquivo WAV limpo
+                # Transcreve o arquivo WAV convertido
                 segments, _ = modelo.transcribe(
                     caminho_wav,
                     language="pt",

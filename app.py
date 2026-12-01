@@ -1,6 +1,7 @@
 import os
 import tempfile
 import streamlit as st
+from pydub import AudioSegment
 from faster_whisper import WhisperModel
 
 st.set_page_config(page_title="Transcritor WhatsApp", page_icon="🎙️")
@@ -8,10 +9,8 @@ st.set_page_config(page_title="Transcritor WhatsApp", page_icon="🎙️")
 st.title("🎙️ Transcritor de Áudio WhatsApp")
 st.write("Faça upload de um áudio (.ogg, .opus, .mp3, .m4a, .wav) para converter em texto em português.")
 
-# Cacheia o modelo na memória para evitar recarregamento a cada interação
 @st.cache_resource
 def carregar_modelo():
-    # 'small' oferece bom equilíbrio entre velocidade e precisão no servidor gratuito
     return WhisperModel("small", device="cpu", compute_type="int8")
 
 with st.spinner("Carregando motor de transcrição..."):
@@ -23,21 +22,28 @@ arquivo_audio = st.file_uploader(
 )
 
 if arquivo_audio is not None:
-    # Exibe o player de áudio na tela
     st.audio(arquivo_audio)
     
     if st.button("Transcrever Áudio", type="primary"):
-        with st.spinner("Transcrevendo áudio... aguarde."):
-            # Salva o upload em um arquivo temporário com a extensão original
-            extensao = os.path.splitext(arquivo_audio.name)[1]
-            with tempfile.NamedTemporaryFile(delete=False, suffix=extensao) as tmp_file:
-                tmp_file.write(arquivo_audio.read())
-                caminho_temporario = tmp_file.name
+        with st.spinner("Convertendo e transcrevendo áudio... aguarde."):
+            extensao = os.path.splitext(arquivo_audio.name)[1].lower()
+            
+            # Salva os bytes brutos usando getvalue() para evitar buffer vazio
+            with tempfile.NamedTemporaryFile(delete=False, suffix=extensao) as tmp_orig:
+                tmp_orig.write(arquivo_audio.getvalue())
+                caminho_original = tmp_orig.name
+
+            caminho_wav = caminho_original + ".wav"
 
             try:
-                # Executa a transcrição em português removendo silêncios longos
+                # Converte o áudio (ogg/opus/m4a) para WAV 16kHz mono via FFmpeg
+                audio = AudioSegment.from_file(caminho_original)
+                audio = audio.set_frame_rate(16000).set_channels(1)
+                audio.export(caminho_wav, format="wav")
+
+                # Executa a transcrição no arquivo WAV limpo
                 segments, _ = modelo.transcribe(
-                    caminho_temporario,
+                    caminho_wav,
                     language="pt",
                     beam_size=5,
                     vad_filter=True
@@ -47,7 +53,6 @@ if arquivo_audio is not None:
                 st.subheader("Resultado:")
                 st.text_area("Texto transcrito", value=texto_final, height=200)
                 
-                # Botão para baixar a transcrição em .txt
                 st.download_button(
                     label="Baixar transcrição (.txt)",
                     data=texto_final,
@@ -55,6 +60,6 @@ if arquivo_audio is not None:
                     mime="text/plain"
                 )
             finally:
-                # Remove o arquivo temporário do servidor
-                if os.path.exists(caminho_temporario):
-                    os.remove(caminho_temporario)
+                for caminho in (caminho_original, caminho_wav):
+                    if os.path.exists(caminho):
+                        os.remove(caminho)
